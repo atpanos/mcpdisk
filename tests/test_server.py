@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from mcpdisk.config import Settings
+from mcpdisk.server import build_server
+from mcpdisk.tools.list_directory import DirectoryListing
+
+from .conftest import Tree
+
+
+async def test_tools_are_registered(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,)))
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    assert set(tools) == {"list_directory", "stat_path"}
+    assert "metadata" in (tools["stat_path"].description or "")
+    assert tools["list_directory"].input_schema["type"] == "object"
+
+
+async def test_call_tool_returns_structured_content(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,)))
+    result = await server.call_tool("list_directory", {"path": ".", "limit": 10})
+    assert result.structured_content is not None
+    listing = DirectoryListing.model_validate(result.structured_content)
+    assert listing.returned == len(listing.entries)
+    assert any(entry.name == "a.txt" for entry in listing.entries)
+
+
+async def test_tool_failure_is_reported_as_error(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,)))
+    with pytest.raises(ToolError, match="outside the allowed roots"):
+        await server.call_tool("stat_path", {"path": str(tree.outside_file)})
