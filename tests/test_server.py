@@ -13,9 +13,10 @@ from .conftest import Tree
 async def test_tools_are_registered(tree: Tree) -> None:
     server = build_server(Settings(root_paths=(tree.root,)))
     tools = {tool.name: tool for tool in await server.list_tools()}
-    assert set(tools) == {"list_directory", "stat_path"}
+    assert set(tools) == {"list_directory", "search_files", "stat_path"}
     assert "metadata" in (tools["stat_path"].description or "")
     assert tools["list_directory"].input_schema["type"] == "object"
+    assert "sort" in tools["search_files"].input_schema["properties"]
 
 
 async def test_call_tool_returns_structured_content(tree: Tree) -> None:

@@ -6,6 +6,8 @@ tested without an MCP client.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from mcp.server import MCPServer
 
 from . import __version__
@@ -14,6 +16,8 @@ from .entry import Entry
 from .roots import Roots
 from .tools.list_directory import DirectoryListing
 from .tools.list_directory import list_directory as run_list_directory
+from .tools.search_files import SearchResult
+from .tools.search_files import search_files as run_search_files
 from .tools.stat_path import stat_path as run_stat_path
 
 INSTRUCTIONS = """\
@@ -55,6 +59,44 @@ def build_server(settings: Settings) -> MCPServer:
             depth=depth,
             include_hidden=include_hidden,
             limit=limit,
+        )
+
+    @mcp.tool(name="search_files")
+    def search_files_tool(
+        pattern: str,
+        path: str = ".",
+        max_depth: int = 8,
+        include_hidden: bool = False,
+        ignore: list[str] | None = None,
+        limit: int = 200,
+        sort: Literal["name", "mtime_desc", "size_desc"] = "name",
+    ) -> SearchResult:
+        """Find files and directories by glob pattern.
+
+        Patterns use gitignore semantics against the path relative to the
+        search root: "*.py" matches at any depth, "/main.py" only at the top,
+        "src/**/*.toml" below src. VCS metadata, caches, virtual environments
+        and build directories are always pruned.
+
+        Args:
+            pattern: Glob pattern, for example "*.py" or "src/**/*.toml".
+            path: Directory to search, absolute or relative to the first root.
+            max_depth: Levels to descend, 0 = unlimited (hard cap 32).
+            include_hidden: Include dotfiles; default ignored directories stay out.
+            ignore: Extra gitignore-style patterns to prune.
+            limit: Maximum number of matches (max 2000).
+            sort: "name", "mtime_desc" or "size_desc".
+        """
+        return run_search_files(
+            roots,
+            pattern=pattern,
+            path=path,
+            max_depth=max_depth,
+            include_hidden=include_hidden,
+            ignore=ignore,
+            limit=limit,
+            sort=sort,
+            timeout_s=settings.timeout_s,
         )
 
     @mcp.tool(name="stat_path")

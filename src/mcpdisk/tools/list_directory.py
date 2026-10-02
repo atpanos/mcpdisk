@@ -34,7 +34,8 @@ def list_directory(
     limit: int = 500,
 ) -> DirectoryListing:
     try:
-        base = roots.resolve_entry(path)
+        # Follow the final symlink and re-check: listing must never leave the roots.
+        base = roots.resolve(path)
     except PathOutsideRoots as exc:
         raise ToolError(str(exc)) from None
 

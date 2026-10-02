@@ -3,14 +3,16 @@
 Read-only filesystem search server for MCP. Python 3.13, `uv`, official
 `mcp` SDK v2.
 
-The project is built step by step; step 01 (project skeleton, root allowlist,
-directory listing) is complete.
+The project is built step by step; steps 01 (project skeleton, root
+allowlist, directory listing) and 02 (file search with ignore rules) are
+complete.
 
 ## Current tools
 
 | Tool | Purpose |
 |---|---|
 | `list_directory` | list entries below a path, depth-limited |
+| `search_files` | find files/directories by glob, with ignore rules |
 | `stat_path` | metadata plus text/binary classification |
 
 ## Development

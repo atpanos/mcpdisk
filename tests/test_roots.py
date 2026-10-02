@@ -48,9 +48,8 @@ def test_symlink_itself_can_be_inspected(tree: Tree) -> None:
 
 
 def test_symlinked_parent_directory_cannot_escape(tree: Tree) -> None:
-    # link-sub -> root/sub, so this stays inside; but a link to outside must fail.
+    # link-sub -> root/sub, so this stays inside; but escape-dir points outside.
     assert tree.roots.resolve("link-sub") == tree.subdir
-    os.symlink(tree.outside, tree.root / "escape-dir")
     with pytest.raises(PathOutsideRoots):
         tree.roots.resolve("escape-dir/secret.txt")
 

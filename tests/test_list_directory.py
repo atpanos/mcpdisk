@@ -38,8 +38,9 @@ def test_hidden_entries_can_be_included(tree: Tree) -> None:
 
 def test_directories_sort_first(tree: Tree) -> None:
     result = list_directory(tree.roots)
-    assert result.entries[0].kind == "dir"
-    assert result.entries[0].name == "sub"
+    first = result.entries[:3]
+    assert all(entry.kind == "dir" for entry in first)
+    assert [entry.name for entry in first] == ["build", "node_modules", "sub"]
 
 
 def test_limit_truncates(tree: Tree) -> None:
@@ -90,6 +91,11 @@ def test_file_instead_of_directory_reports_clearly(tree: Tree) -> None:
         list_directory(tree.roots, path="a.txt")
 
 
-def test_symlink_to_outside_directory_is_not_listed_as_directory(tree: Tree) -> None:
+def test_symlink_to_inside_directory_can_be_listed(tree: Tree) -> None:
     result = list_directory(tree.roots, path=str(tree.dir_link))
-    assert [entry.name for entry in result.entries] == ["b.py"]
+    assert [entry.name for entry in result.entries] == ["deep", "app.min.js", "b.py", "main.py"]
+
+
+def test_symlink_to_outside_directory_is_rejected_as_start(tree: Tree) -> None:
+    with pytest.raises(ToolError, match="outside the allowed roots"):
+        list_directory(tree.roots, path=str(tree.escape_dir))
