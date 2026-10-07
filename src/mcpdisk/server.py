@@ -16,6 +16,8 @@ from .entry import Entry
 from .roots import Roots
 from .tools.list_directory import DirectoryListing
 from .tools.list_directory import list_directory as run_list_directory
+from .tools.read_file import DEFAULT_MAX_BYTES, ReadResult
+from .tools.read_file import read_file as run_read_file
 from .tools.search_files import SearchResult
 from .tools.search_files import search_files as run_search_files
 from .tools.stat_path import stat_path as run_stat_path
@@ -97,6 +99,34 @@ def build_server(settings: Settings) -> MCPServer:
             limit=limit,
             sort=sort,
             timeout_s=settings.timeout_s,
+        )
+
+    @mcp.tool(name="read_file")
+    def read_file_tool(
+        path: str,
+        start_line: int = 1,
+        end_line: int | None = None,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+    ) -> ReadResult:
+        """Read a text file, optionally a line range.
+
+        Lines are returned with their 1-based line numbers so follow-up reads
+        can target a specific range. Binary files are rejected; use stat_path
+        to check "readable" first. Very long lines are shortened, and when the
+        byte limit cuts the file, total_lines is null.
+
+        Args:
+            path: File to read, absolute or relative to the first root.
+            start_line: First line to include, 1-based.
+            end_line: Last line to include, inclusive; omit to read to the end.
+            max_bytes: Maximum bytes read from the start (default 2 MB).
+        """
+        return run_read_file(
+            roots,
+            path=path,
+            start_line=start_line,
+            end_line=end_line,
+            max_bytes=max_bytes,
         )
 
     @mcp.tool(name="stat_path")

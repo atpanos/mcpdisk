@@ -9,7 +9,14 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .sniff import ContentKind, FileKind, content_kind, kind_from_mode
+from .sniff import (
+    ContentKind,
+    FileKind,
+    SubKind,
+    content_kind,
+    kind_from_mode,
+    subkind_for,
+)
 
 
 class Entry(BaseModel):
@@ -26,6 +33,14 @@ class Entry(BaseModel):
         default=None,
         description="Text/binary classification; only filled by stat_path",
     )
+    subkind: SubKind | None = Field(
+        default=None,
+        description="Extension-based hint for text files (code, json, markdown, ...)",
+    )
+    readable: bool | None = Field(
+        default=None,
+        description="True when read_file can read this entry; null in listings",
+    )
 
 
 def describe(path: Path, *, with_content: bool = False) -> Entry:
@@ -35,11 +50,24 @@ def describe(path: Path, *, with_content: bool = False) -> Entry:
     target = os.readlink(path) if kind == "symlink" else None
 
     content: ContentKind | None = None
+    readable: bool | None = None
+    subkind: SubKind | None = subkind_for(path) if kind == "file" else None
+
     if with_content and kind == "file":
         try:
             content = content_kind(path)
         except OSError:
             content = None
+        if content == "text":
+            readable = True
+        elif content == "empty":
+            readable = True
+            subkind = None
+        else:
+            readable = False
+            subkind = None
+    elif with_content:
+        readable = False
 
     return Entry(
         path=str(path),
@@ -50,6 +78,8 @@ def describe(path: Path, *, with_content: bool = False) -> Entry:
         mode=stat.filemode(st.st_mode),
         symlink_target=target,
         content=content,
+        subkind=subkind,
+        readable=readable,
     )
 
 

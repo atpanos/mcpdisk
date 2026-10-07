@@ -1,6 +1,6 @@
 """Cheap file type detection.
 
-Step 01 only distinguishes the coarse kinds and text vs. binary. Document
+Only extension- and byte-based hints; no format parsers here. Document
 formats (PDF, OOXML, ...) are added in later steps.
 """
 
@@ -12,8 +12,108 @@ from typing import Literal
 
 FileKind = Literal["file", "dir", "symlink", "other"]
 ContentKind = Literal["text", "binary", "empty"]
+SubKind = Literal[
+    "code",
+    "markdown",
+    "json",
+    "csv",
+    "yaml",
+    "toml",
+    "xml",
+    "html",
+    "log",
+    "text",
+]
 
 TEXT_SAMPLE_BYTES = 8192
+
+_CODE_EXTENSIONS = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".go",
+        ".rs",
+        ".java",
+        ".kt",
+        ".kts",
+        ".scala",
+        ".c",
+        ".h",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".hpp",
+        ".cs",
+        ".rb",
+        ".php",
+        ".pl",
+        ".lua",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".fish",
+        ".ps1",
+        ".swift",
+        ".dart",
+        ".ex",
+        ".exs",
+        ".erl",
+        ".hs",
+        ".clj",
+        ".r",
+        ".sql",
+        ".css",
+        ".scss",
+        ".sass",
+        ".less",
+        ".vue",
+        ".svelte",
+        ".gradle",
+        ".cmake",
+    }
+)
+
+_CODE_NAMES = frozenset(
+    {
+        "makefile",
+        "dockerfile",
+        "containerfile",
+        "justfile",
+        "rakefile",
+        "gemfile",
+        "procfile",
+    }
+)
+
+_SUBKIND_BY_EXTENSION: dict[str, SubKind] = {
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".rst": "markdown",
+    ".adoc": "markdown",
+    ".json": "json",
+    ".jsonl": "json",
+    ".jsonc": "json",
+    ".ipynb": "json",
+    ".csv": "csv",
+    ".tsv": "csv",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "toml",
+    ".xml": "xml",
+    ".xsd": "xml",
+    ".xsl": "xml",
+    ".svg": "xml",
+    ".plist": "xml",
+    ".html": "html",
+    ".htm": "html",
+    ".log": "log",
+}
 
 
 def kind_from_mode(mode: int) -> FileKind:
@@ -36,3 +136,13 @@ def content_kind(path: Path) -> ContentKind:
     if not head:
         return "empty"
     return "binary" if b"\x00" in head else "text"
+
+
+def subkind_for(path: Path) -> SubKind:
+    """Extension-based hint for text files."""
+    if path.name.lower() in _CODE_NAMES:
+        return "code"
+    suffix = path.suffix.lower()
+    if suffix in _CODE_EXTENSIONS:
+        return "code"
+    return _SUBKIND_BY_EXTENSION.get(suffix, "text")
