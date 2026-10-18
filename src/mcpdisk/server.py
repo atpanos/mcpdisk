@@ -18,6 +18,8 @@ from .tools.list_directory import DirectoryListing
 from .tools.list_directory import list_directory as run_list_directory
 from .tools.read_file import DEFAULT_MAX_BYTES, ReadResult
 from .tools.read_file import read_file as run_read_file
+from .tools.search_content import ContentResult
+from .tools.search_content import search_content as run_search_content
 from .tools.search_files import SearchResult
 from .tools.search_files import search_files as run_search_files
 from .tools.stat_path import stat_path as run_stat_path
@@ -127,6 +129,57 @@ def build_server(settings: Settings) -> MCPServer:
             start_line=start_line,
             end_line=end_line,
             max_bytes=max_bytes,
+        )
+
+    @mcp.tool(name="search_content")
+    async def search_content_tool(
+        pattern: str,
+        path: str = ".",
+        is_regex: bool = False,
+        case_sensitive: bool = False,
+        file_glob: str | None = None,
+        context_lines: int = 0,
+        max_results: int = 100,
+        max_depth: int = 16,
+        include_hidden: bool = False,
+        ignore: list[str] | None = None,
+        max_file_bytes: int | None = None,
+    ) -> ContentResult:
+        """Search text file contents line by line.
+
+        Literal by default; set is_regex for a regular expression (per-line
+        timeout protects against catastrophic backtracking). Binary files and
+        files above the byte limit are skipped and counted. Use file_glob to
+        restrict which files are read.
+
+        Args:
+            pattern: Text or regular expression to find.
+            path: Directory to search, absolute or relative to the first root.
+            is_regex: Treat pattern as a regular expression.
+            case_sensitive: Match case exactly; default is insensitive.
+            file_glob: Only search files matching this gitignore-style glob.
+            context_lines: Lines of context before/after each match (0-5).
+            max_results: Maximum matches to return (max 1000).
+            max_depth: Levels to descend, 0 = unlimited.
+            include_hidden: Include dotfiles.
+            ignore: Extra gitignore-style patterns to prune.
+            max_file_bytes: Skip larger files; capped by server configuration.
+        """
+        limit = max_file_bytes if max_file_bytes is not None else settings.max_file_bytes
+        return await run_search_content(
+            roots,
+            pattern=pattern,
+            path=path,
+            is_regex=is_regex,
+            case_sensitive=case_sensitive,
+            file_glob=file_glob,
+            context_lines=context_lines,
+            max_results=max_results,
+            max_depth=max_depth,
+            include_hidden=include_hidden,
+            ignore=ignore,
+            max_file_bytes=min(limit, settings.max_file_bytes),
+            timeout_s=settings.timeout_s,
         )
 
     @mcp.tool(name="stat_path")

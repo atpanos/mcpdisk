@@ -13,11 +13,27 @@ from .conftest import Tree
 async def test_tools_are_registered(tree: Tree) -> None:
     server = build_server(Settings(root_paths=(tree.root,)))
     tools = {tool.name: tool for tool in await server.list_tools()}
-    assert set(tools) == {"list_directory", "read_file", "search_files", "stat_path"}
+    assert set(tools) == {
+        "list_directory",
+        "read_file",
+        "search_content",
+        "search_files",
+        "stat_path",
+    }
     assert "metadata" in (tools["stat_path"].description or "")
     assert tools["list_directory"].input_schema["type"] == "object"
     assert "sort" in tools["search_files"].input_schema["properties"]
     assert "start_line" in tools["read_file"].input_schema["properties"]
+    assert "is_regex" in tools["search_content"].input_schema["properties"]
+
+
+async def test_search_content_over_mcp(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,)))
+    result = await server.call_tool("search_content", {"pattern": "world"})
+    assert result.structured_content is not None
+    matches = result.structured_content["matches"]
+    assert len(matches) == 1
+    assert matches[0]["line"] == 2
 
 
 async def test_call_tool_returns_structured_content(tree: Tree) -> None:
