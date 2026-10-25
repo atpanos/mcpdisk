@@ -1,9 +1,12 @@
 """Search file contents by literal or regular expression.
 
-Files are scanned in a bounded thread pool. Each file is read at most
+Text files are scanned in a bounded thread pool. Each file is read at most
 ``max_file_bytes``; binary files and oversized files are skipped and counted.
 Regular expressions use the ``regex`` module so a catastrophic pattern can time
 out per line instead of hanging the server.
+
+With ``include_documents=True`` PDFs are collected separately, extracted once
+through the shared cache, and searched page by page.
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ from pathspec import GitIgnoreSpec
 from pathspec.patterns.gitignore.base import GitIgnorePatternError
 from pydantic import BaseModel, Field
 
+from ..cache import ExtractionCache
+from ..extract import DocumentError, ExtractedPage, extract_pdf, has_text_layer
 from ..ignore import IgnoreRules, InvalidPattern
 from ..roots import PathOutsideRoots, Roots
 from ..sniff import TEXT_SAMPLE_BYTES
@@ -37,17 +42,20 @@ MAX_HITS_PER_FILE = 20
 MAX_FILES = 20_000
 DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024
 HARD_MAX_FILE_BYTES = 50 * 1024 * 1024
+DEFAULT_MAX_DOCUMENTS = 50
+DEFAULT_MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 REGEX_TIMEOUT_S = 0.05
 
-StopReason = Literal["max_results", "max_files", "timeout"]
+StopReason = Literal["max_results", "max_files", "max_documents", "timeout"]
 
 
 class ContentMatch(BaseModel):
-    """One matching line."""
+    """One matching line, in a text file or a PDF page."""
 
     path: str = Field(description="Absolute path")
-    line: int = Field(description="1-based line number")
+    line: int = Field(description="1-based line number (within the page for documents)")
     column: int = Field(description="1-based column of the first match")
+    page: int | None = Field(default=None, description="1-based page number for documents")
     text: str = Field(description="Matching line, capped at 500 characters")
     before: list[str] = Field(description="Context lines before the match")
     after: list[str] = Field(description="Context lines after the match")
@@ -64,6 +72,8 @@ class ContentResult(BaseModel):
     files_skipped_large: int
     files_skipped_error: int
     regex_timeouts: int
+    documents_scanned: int = 0
+    documents_skipped: int = 0
     truncated: bool
     stop_reason: StopReason | None = None
 
@@ -124,6 +134,9 @@ def _scan_file(
 
     if len(data) > max_file_bytes:
         return _FileScan(skipped_large=True)
+    if data.startswith(b"%PDF-"):
+        # A PDF is a document, not a text file; use include_documents.
+        return _FileScan(skipped_binary=True)
     if b"\x00" in data[:TEXT_SAMPLE_BYTES]:
         return _FileScan(skipped_binary=True)
 
@@ -154,6 +167,36 @@ def _scan_file(
     return _FileScan(matches=hits)
 
 
+def _scan_document(
+    path: Path,
+    pages: list[ExtractedPage],
+    matcher: _Matcher,
+) -> list[ContentMatch]:
+    hits: list[ContentMatch] = []
+    try:
+        for page in pages:
+            for index, line in enumerate(page.text.splitlines(), start=1):
+                column = matcher.find(line)
+                if column is None:
+                    continue
+                hits.append(
+                    ContentMatch(
+                        path=str(path),
+                        page=page.number,
+                        line=index,
+                        column=column + 1,
+                        text=cap_line(line),
+                        before=[],
+                        after=[],
+                    )
+                )
+                if len(hits) >= MAX_HITS_PER_FILE:
+                    return hits
+    except TimeoutError:
+        return []
+    return hits
+
+
 async def _scan_async(
     path: Path,
     matcher: _Matcher,
@@ -170,6 +213,26 @@ async def _scan_async(
             context_lines=context_lines,
             max_file_bytes=max_file_bytes,
         )
+
+
+def _document_pages(path: Path, cache: ExtractionCache | None) -> list[ExtractedPage]:
+    if cache is not None:
+        cached = cache.get(path)
+        if cached is not None:
+            return cached
+    pages = extract_pdf(path)
+    if cache is not None:
+        cache.put(path, pages)
+    return pages
+
+
+async def _document_pages_async(
+    path: Path,
+    cache: ExtractionCache | None,
+    semaphore: asyncio.Semaphore,
+) -> list[ExtractedPage]:
+    async with semaphore:
+        return await asyncio.to_thread(_document_pages, path, cache)
 
 
 def _build_file_matcher(file_glob: str | None) -> GitIgnoreSpec | None:
@@ -196,6 +259,10 @@ async def search_content(
     ignore: Sequence[str] | None = None,
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
     max_files: int = MAX_FILES,
+    include_documents: bool = False,
+    max_documents: int = DEFAULT_MAX_DOCUMENTS,
+    max_document_bytes: int = DEFAULT_MAX_DOCUMENT_BYTES,
+    cache: ExtractionCache | None = None,
     timeout_s: float = 15.0,
 ) -> ContentResult:
     pattern = pattern.strip()
@@ -233,6 +300,8 @@ async def search_content(
     max_results = max(1, min(max_results, MAX_RESULTS_CAP))
     max_depth = max(0, min(max_depth, 32))
     max_file_bytes = max(1024, min(max_file_bytes, HARD_MAX_FILE_BYTES))
+    max_documents = max(0, min(max_documents, DEFAULT_MAX_DOCUMENTS))
+    max_document_bytes = max(1024, min(max_document_bytes, HARD_MAX_FILE_BYTES))
 
     deadline = time.monotonic() + max(timeout_s, 0.0)
 
@@ -245,7 +314,11 @@ async def search_content(
     )
 
     candidates: list[Path] = []
+    document_candidates: list[Path] = []
+    documents_skipped = 0
+    document_cap_hit = False
     collection_reason: StopReason | None = None
+
     for candidate in walk(root, rules, options, state):
         try:
             info = candidate.lstat()
@@ -258,6 +331,16 @@ async def search_content(
             rel = candidate.relative_to(root).as_posix()
             if not file_matcher.match_file(rel):
                 continue
+
+        if include_documents and candidate.suffix.lower() == ".pdf":
+            if info.st_size > max_document_bytes:
+                documents_skipped += 1
+            elif len(document_candidates) < max_documents:
+                document_candidates.append(candidate)
+            else:
+                document_cap_hit = True
+            continue
+
         candidates.append(candidate)
         if len(candidates) >= max_files:
             collection_reason = "max_files"
@@ -266,6 +349,8 @@ async def search_content(
     if collection_reason is None and state.stop_reason is not None:
         # Leaving the walk early means not every file was considered.
         collection_reason = "timeout" if state.stop_reason == "timeout" else "max_files"
+    if collection_reason is None and document_cap_hit:
+        collection_reason = "max_documents"
 
     matches: list[ContentMatch] = []
     files_scanned = 0
@@ -273,9 +358,10 @@ async def search_content(
     skipped_large = 0
     skipped_error = 0
     regex_timeouts = 0
+    documents_scanned = 0
     stop_reason: StopReason | None = collection_reason
 
-    if candidates and stop_reason != "timeout":
+    if (candidates or document_candidates) and stop_reason != "timeout":
         semaphore = asyncio.Semaphore(CONCURRENCY)
         remaining = max(deadline - time.monotonic(), 0.001)
         try:
@@ -312,6 +398,26 @@ async def search_content(
                     if time.monotonic() >= deadline:
                         stop_reason = "timeout"
                         break
+
+                if include_documents and stop_reason != "max_results":
+                    for document in document_candidates:
+                        if time.monotonic() >= deadline:
+                            stop_reason = "timeout"
+                            break
+                        try:
+                            pages = await _document_pages_async(document, cache, semaphore)
+                        except (DocumentError, OSError):
+                            documents_skipped += 1
+                            continue
+                        if not has_text_layer(pages):
+                            documents_skipped += 1
+                            continue
+                        documents_scanned += 1
+                        matches.extend(_scan_document(document, pages, matcher))
+                        if len(matches) >= max_results:
+                            matches = matches[:max_results]
+                            stop_reason = "max_results"
+                            break
         except TimeoutError:
             stop_reason = "timeout"
 
@@ -324,6 +430,8 @@ async def search_content(
         files_skipped_large=skipped_large,
         files_skipped_error=skipped_error,
         regex_timeouts=regex_timeouts,
+        documents_scanned=documents_scanned,
+        documents_skipped=documents_skipped,
         truncated=stop_reason is not None,
         stop_reason=stop_reason,
     )

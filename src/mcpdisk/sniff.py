@@ -23,6 +23,8 @@ SubKind = Literal[
     "html",
     "log",
     "text",
+    "pdf",
+    "pdf-locked",
 ]
 
 TEXT_SAMPLE_BYTES = 8192
@@ -146,3 +148,27 @@ def subkind_for(path: Path) -> SubKind:
     if suffix in _CODE_EXTENSIONS:
         return "code"
     return _SUBKIND_BY_EXTENSION.get(suffix, "text")
+
+
+_PDF_ENCRYPT_MARKER = b"/Encrypt"
+
+
+def pdf_kind(path: Path) -> Literal["pdf", "pdf-locked"] | None:
+    """Cheap magic check: is this a PDF, and does it look encrypted?
+
+    The encryption dictionary usually sits in the trailer, so both the head
+    and the tail are inspected. Extraction still verifies encryption properly.
+    """
+    try:
+        stat_result = path.stat()
+        with path.open("rb") as handle:
+            head = handle.read(TEXT_SAMPLE_BYTES)
+            if not head.startswith(b"%PDF-"):
+                return None
+            if _PDF_ENCRYPT_MARKER in head:
+                return "pdf-locked"
+            handle.seek(max(0, stat_result.st_size - 4096))
+            tail = handle.read(4096)
+    except OSError:
+        return None
+    return "pdf-locked" if _PDF_ENCRYPT_MARKER in tail else "pdf"

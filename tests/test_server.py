@@ -15,6 +15,7 @@ async def test_tools_are_registered(tree: Tree) -> None:
     tools = {tool.name: tool for tool in await server.list_tools()}
     assert set(tools) == {
         "list_directory",
+        "read_document",
         "read_file",
         "search_content",
         "search_files",
@@ -25,6 +26,7 @@ async def test_tools_are_registered(tree: Tree) -> None:
     assert "sort" in tools["search_files"].input_schema["properties"]
     assert "start_line" in tools["read_file"].input_schema["properties"]
     assert "is_regex" in tools["search_content"].input_schema["properties"]
+    assert "sections" in tools["read_document"].input_schema["properties"]
 
 
 async def test_search_content_over_mcp(tree: Tree) -> None:

@@ -11,11 +11,14 @@ from typing import Literal
 from mcp.server import MCPServer
 
 from . import __version__
+from .cache import ExtractionCache
 from .config import Settings
 from .entry import Entry
 from .roots import Roots
 from .tools.list_directory import DirectoryListing
 from .tools.list_directory import list_directory as run_list_directory
+from .tools.read_document import DEFAULT_MAX_CHARS, Document
+from .tools.read_document import read_document as run_read_document
 from .tools.read_file import DEFAULT_MAX_BYTES, ReadResult
 from .tools.read_file import read_file as run_read_file
 from .tools.search_content import ContentResult
@@ -35,6 +38,7 @@ file is, then read_file or read_document to read it.
 
 def build_server(settings: Settings) -> MCPServer:
     roots = Roots(settings.root_paths)
+    extraction_cache = ExtractionCache(settings.cache_entries)
 
     mcp: MCPServer = MCPServer(
         "mcpdisk",
@@ -144,6 +148,7 @@ def build_server(settings: Settings) -> MCPServer:
         include_hidden: bool = False,
         ignore: list[str] | None = None,
         max_file_bytes: int | None = None,
+        include_documents: bool = False,
     ) -> ContentResult:
         """Search text file contents line by line.
 
@@ -151,6 +156,9 @@ def build_server(settings: Settings) -> MCPServer:
         timeout protects against catastrophic backtracking). Binary files and
         files above the byte limit are skipped and counted. Use file_glob to
         restrict which files are read.
+
+        With include_documents, PDFs are searched page by page and matches carry
+        a page number instead of a line in the file.
 
         Args:
             pattern: Text or regular expression to find.
@@ -164,6 +172,7 @@ def build_server(settings: Settings) -> MCPServer:
             include_hidden: Include dotfiles.
             ignore: Extra gitignore-style patterns to prune.
             max_file_bytes: Skip larger files; capped by server configuration.
+            include_documents: Also search text layers of PDFs (max 50 files).
         """
         limit = max_file_bytes if max_file_bytes is not None else settings.max_file_bytes
         return await run_search_content(
@@ -179,7 +188,34 @@ def build_server(settings: Settings) -> MCPServer:
             include_hidden=include_hidden,
             ignore=ignore,
             max_file_bytes=min(limit, settings.max_file_bytes),
+            include_documents=include_documents,
+            cache=extraction_cache,
             timeout_s=settings.timeout_s,
+        )
+
+    @mcp.tool(name="read_document")
+    def read_document_tool(
+        path: str,
+        sections: str | None = None,
+        max_chars: int = DEFAULT_MAX_CHARS,
+    ) -> Document:
+        """Read a PDF page by page.
+
+        Pages are returned as sections with labels such as "S. 12". Scanned
+        PDFs without a text layer are reported instead of returning garbage;
+        OCR is not supported. Use sections to page through large documents.
+
+        Args:
+            path: PDF file, absolute or relative to the first root.
+            sections: Page range like "3", "2-5" or "5-"; omit for the start.
+            max_chars: Character budget for this call (max 100000).
+        """
+        return run_read_document(
+            roots,
+            path=path,
+            sections=sections,
+            max_chars=min(max_chars, settings.max_doc_chars),
+            cache=extraction_cache,
         )
 
     @mcp.tool(name="stat_path")

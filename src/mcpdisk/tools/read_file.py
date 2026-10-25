@@ -80,6 +80,8 @@ def read_file(
     with target.open("rb") as handle:
         data = handle.read(byte_limit)
 
+    if data.startswith(b"%PDF-"):
+        raise ToolError(f"binary file (PDF): {target}. Use read_document to read it by page.")
     if b"\x00" in data[:TEXT_SAMPLE_BYTES]:
         raise ToolError(
             f"binary file: {target}. Use stat_path to inspect it; "
