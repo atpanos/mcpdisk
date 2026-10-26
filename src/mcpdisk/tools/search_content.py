@@ -26,10 +26,15 @@ from pathspec.patterns.gitignore.base import GitIgnorePatternError
 from pydantic import BaseModel, Field
 
 from ..cache import ExtractionCache
-from ..extract import DocumentError, ExtractedPage, extract_pdf, has_text_layer
+from ..extract import (
+    DocumentError,
+    ExtractedDocument,
+    extract_with_cache,
+    extraction_kind,
+)
 from ..ignore import IgnoreRules, InvalidPattern
 from ..roots import PathOutsideRoots, Roots
-from ..sniff import TEXT_SAMPLE_BYTES
+from ..sniff import TEXT_SAMPLE_BYTES, document_kind
 from ..util.text import cap_line
 from ..walk import DEFAULT_MAX_ENTRIES, WalkOptions, WalkState, walk
 
@@ -44,6 +49,7 @@ DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024
 HARD_MAX_FILE_BYTES = 50 * 1024 * 1024
 DEFAULT_MAX_DOCUMENTS = 50
 DEFAULT_MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+DOCUMENT_SUFFIXES = frozenset({".pdf", ".docx", ".pptx", ".xlsx", ".xlsm"})
 REGEX_TIMEOUT_S = 0.05
 
 StopReason = Literal["max_results", "max_files", "max_documents", "timeout"]
@@ -55,7 +61,12 @@ class ContentMatch(BaseModel):
     path: str = Field(description="Absolute path")
     line: int = Field(description="1-based line number (within the page for documents)")
     column: int = Field(description="1-based column of the first match")
-    page: int | None = Field(default=None, description="1-based page number for documents")
+    page: int | None = Field(
+        default=None, description="1-based page, slide or block number for documents"
+    )
+    label: str | None = Field(
+        default=None, description="Document section label, e.g. 'S. 3' or 'Slide 2'"
+    )
     text: str = Field(description="Matching line, capped at 500 characters")
     before: list[str] = Field(description="Context lines before the match")
     after: list[str] = Field(description="Context lines after the match")
@@ -169,20 +180,21 @@ def _scan_file(
 
 def _scan_document(
     path: Path,
-    pages: list[ExtractedPage],
+    document: ExtractedDocument,
     matcher: _Matcher,
 ) -> list[ContentMatch]:
     hits: list[ContentMatch] = []
     try:
-        for page in pages:
-            for index, line in enumerate(page.text.splitlines(), start=1):
+        for section in document.sections:
+            for index, line in enumerate(section.text.splitlines(), start=1):
                 column = matcher.find(line)
                 if column is None:
                     continue
                 hits.append(
                     ContentMatch(
                         path=str(path),
-                        page=page.number,
+                        page=section.index,
+                        label=section.label,
                         line=index,
                         column=column + 1,
                         text=cap_line(line),
@@ -215,24 +227,20 @@ async def _scan_async(
         )
 
 
-def _document_pages(path: Path, cache: ExtractionCache | None) -> list[ExtractedPage]:
-    if cache is not None:
-        cached = cache.get(path)
-        if cached is not None:
-            return cached
-    pages = extract_pdf(path)
-    if cache is not None:
-        cache.put(path, pages)
-    return pages
+def _load_document(path: Path, cache: ExtractionCache | None) -> ExtractedDocument:
+    kind = extraction_kind(document_kind(path) or "")
+    if kind is None:
+        raise DocumentError(f"unsupported document: {path}")
+    return extract_with_cache(path, kind, cache=cache)
 
 
-async def _document_pages_async(
+async def _load_document_async(
     path: Path,
     cache: ExtractionCache | None,
     semaphore: asyncio.Semaphore,
-) -> list[ExtractedPage]:
+) -> ExtractedDocument:
     async with semaphore:
-        return await asyncio.to_thread(_document_pages, path, cache)
+        return await asyncio.to_thread(_load_document, path, cache)
 
 
 def _build_file_matcher(file_glob: str | None) -> GitIgnoreSpec | None:
@@ -332,7 +340,7 @@ async def search_content(
             if not file_matcher.match_file(rel):
                 continue
 
-        if include_documents and candidate.suffix.lower() == ".pdf":
+        if include_documents and candidate.suffix.lower() in DOCUMENT_SUFFIXES:
             if info.st_size > max_document_bytes:
                 documents_skipped += 1
             elif len(document_candidates) < max_documents:
@@ -400,20 +408,20 @@ async def search_content(
                         break
 
                 if include_documents and stop_reason != "max_results":
-                    for document in document_candidates:
+                    for document_path in document_candidates:
                         if time.monotonic() >= deadline:
                             stop_reason = "timeout"
                             break
                         try:
-                            pages = await _document_pages_async(document, cache, semaphore)
+                            extracted = await _load_document_async(document_path, cache, semaphore)
                         except (DocumentError, OSError):
                             documents_skipped += 1
                             continue
-                        if not has_text_layer(pages):
+                        if not extracted.text_layer or not extracted.sections:
                             documents_skipped += 1
                             continue
                         documents_scanned += 1
-                        matches.extend(_scan_document(document, pages, matcher))
+                        matches.extend(_scan_document(document_path, extracted, matcher))
                         if len(matches) >= max_results:
                             matches = matches[:max_results]
                             stop_reason = "max_results"

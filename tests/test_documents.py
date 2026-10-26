@@ -17,8 +17,6 @@ from mcpdisk.tools.stat_path import stat_path
 
 from .conftest import Tree
 
-read_document_module = importlib.import_module("mcpdisk.tools.read_document")
-
 FIXTURE = Path(__file__).parent / "fixtures" / "mini.pdf"
 
 
@@ -113,13 +111,14 @@ def test_scanned_pdf_without_text_layer(tree: Tree) -> None:
 
 def test_cache_avoids_reparsing(pdf: Path, tree: Tree, monkeypatch) -> None:
     calls: list[Path] = []
-    real = read_document_module.extract_pdf
+    extract_module = importlib.import_module("mcpdisk.extract")
+    real = extract_module.extract_pdf
 
     def counting(path: Path):
         calls.append(path)
         return real(path)
 
-    monkeypatch.setattr(read_document_module, "extract_pdf", counting)
+    monkeypatch.setattr(extract_module, "extract_pdf", counting)
     cache = ExtractionCache(max_entries=4)
 
     read_document(tree.roots, path="mini.pdf", cache=cache)

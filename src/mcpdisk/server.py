@@ -197,23 +197,34 @@ def build_server(settings: Settings) -> MCPServer:
     def read_document_tool(
         path: str,
         sections: str | None = None,
+        sheet: str | None = None,
+        rows: str | None = None,
+        include_notes: bool = False,
         max_chars: int = DEFAULT_MAX_CHARS,
     ) -> Document:
-        """Read a PDF page by page.
+        """Read a document section by section.
 
-        Pages are returned as sections with labels such as "S. 12". Scanned
-        PDFs without a text layer are reported instead of returning garbage;
-        OCR is not supported. Use sections to page through large documents.
+        PDFs are read page by page ("S. 1"), DOCX in blocks of 40 paragraphs
+        and tables, PPTX per slide, and XLSX per sheet. Scanned PDFs without a
+        text layer are reported instead of returning garbage; OCR is not
+        supported. Use sections (or sheet/rows for spreadsheets) to page
+        through large documents.
 
         Args:
-            path: PDF file, absolute or relative to the first root.
-            sections: Page range like "3", "2-5" or "5-"; omit for the start.
+            path: Document file, absolute or relative to the first root.
+            sections: Section range like "3", "2-5" or "5-"; pages, slides or blocks.
+            sheet: Sheet name for XLSX; omit to list sheets without content.
+            rows: Row range for XLSX like "1-100" (max 500 rows per sheet).
+            include_notes: Include speaker notes for PPTX.
             max_chars: Character budget for this call (max 100000).
         """
         return run_read_document(
             roots,
             path=path,
             sections=sections,
+            sheet=sheet,
+            rows=rows,
+            include_notes=include_notes,
             max_chars=min(max_chars, settings.max_doc_chars),
             cache=extraction_cache,
         )

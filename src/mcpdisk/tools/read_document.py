@@ -1,4 +1,4 @@
-"""Read a PDF page by page."""
+"""Read PDF, DOCX, PPTX and XLSX documents section by section."""
 
 from __future__ import annotations
 
@@ -11,23 +11,27 @@ from pydantic import BaseModel, Field
 
 from ..cache import ExtractionCache
 from ..extract import (
+    XLSX_MAX_ROWS,
     DocumentError,
-    ExtractedPage,
+    ExtractedDocument,
     default_sections,
-    extract_pdf,
-    has_text_layer,
+    extract_with_cache,
+    extraction_kind,
     parse_section_spec,
 )
 from ..roots import PathOutsideRoots, Roots
+from ..sniff import document_kind
 
 DEFAULT_MAX_CHARS = 20_000
 HARD_MAX_CHARS = 100_000
 MIN_MAX_CHARS = 50
 
+DEFAULT_XLSX_ROWS = 100
+
 
 class DocumentSection(BaseModel):
-    index: int = Field(description="1-based page number")
-    label: str = Field(description="Human-readable label, e.g. 'S. 12'")
+    index: int = Field(description="1-based page, slide, block or sheet index")
+    label: str = Field(description="Human-readable label, e.g. 'S. 12' or 'Slide 4'")
     text: str
 
 
@@ -35,7 +39,7 @@ class Document(BaseModel):
     """Result of read_document."""
 
     path: str
-    kind: Literal["pdf"]
+    kind: Literal["pdf", "docx", "pptx", "xlsx"]
     sections: list[DocumentSection]
     total_sections: int
     truncated: bool
@@ -47,6 +51,9 @@ def read_document(
     *,
     path: str,
     sections: str | None = None,
+    sheet: str | None = None,
+    rows: str | None = None,
+    include_notes: bool = False,
     max_chars: int = DEFAULT_MAX_CHARS,
     cache: ExtractionCache | None = None,
 ) -> Document:
@@ -67,79 +74,156 @@ def read_document(
     if not stat.S_ISREG(info.st_mode):
         raise ToolError(f"Not a regular file: {target}")
 
-    if not _is_pdf(target):
-        raise ToolError(f"Unsupported document type: {target}. Only PDF is supported in this step.")
-
-    pages = _pages(target, cache)
-
-    if not has_text_layer(pages):
-        return Document(
-            path=str(target),
-            kind="pdf",
-            sections=[],
-            total_sections=len(pages),
-            truncated=False,
-            note="no text layer detected (scanned PDF?); OCR is not supported",
+    sniffed = document_kind(target)
+    if sniffed == "ole":
+        raise ToolError(
+            f"legacy or encrypted Office file: {target}. "
+            "Only OOXML (docx, pptx, xlsx) is supported."
         )
+    if sniffed == "zip":
+        raise ToolError(
+            f"ZIP archive or unrecognised OOXML container: {target}. "
+            "Archive support arrives in a later step."
+        )
+    kind = extraction_kind(sniffed) if sniffed is not None else None
+    if kind is None:
+        raise ToolError(f"Unsupported document type: {target}. Supported: PDF, DOCX, PPTX, XLSX.")
 
     try:
+        extracted = extract_with_cache(target, kind, cache=cache, include_notes=include_notes)
+    except DocumentError as exc:
+        raise ToolError(str(exc)) from None
+
+    if not extracted.text_layer:
+        return Document(
+            path=str(target),
+            kind=extracted.kind,
+            sections=[],
+            total_sections=extracted.total_sections,
+            truncated=False,
+            note=extracted.note,
+        )
+
+    budget = max(MIN_MAX_CHARS, min(max_chars, HARD_MAX_CHARS))
+
+    if extracted.kind == "xlsx":
+        return _read_xlsx(target, extracted, sheet=sheet, rows=rows, budget=budget)
+
+    return _read_sections(target, extracted, sections=sections, budget=budget)
+
+
+def _read_sections(
+    target: Path,
+    extracted: ExtractedDocument,
+    *,
+    sections: str | None,
+    budget: int,
+) -> Document:
+    try:
         wanted = (
-            parse_section_spec(sections, len(pages)) if sections else default_sections(len(pages))
+            parse_section_spec(sections, len(extracted.sections))
+            if sections
+            else default_sections(len(extracted.sections))
         )
     except DocumentError as exc:
         raise ToolError(str(exc)) from None
 
-    budget = max(MIN_MAX_CHARS, min(max_chars, HARD_MAX_CHARS))
-    by_number = {page.number: page for page in pages}
-
+    by_index = {section.index: section for section in extracted.sections}
     selected: list[DocumentSection] = []
     used = 0
     truncated = False
+
     for number in wanted:
-        page = by_number.get(number)
-        if page is None:
+        section = by_index.get(number)
+        if section is None:
             continue
         remaining = budget - used
         if remaining <= 0:
             truncated = True
             break
-        text = page.text
+        text = section.text
         if len(text) > remaining:
             text = text[:remaining]
             truncated = True
         if text:
-            selected.append(DocumentSection(index=number, label=f"S. {number}", text=text))
+            selected.append(DocumentSection(index=number, label=section.label, text=text))
         used += len(text)
         if truncated:
             break
 
+    note = extracted.note
+    if truncated and note is None:
+        note = f"truncated to {budget} characters"
+
     return Document(
         path=str(target),
-        kind="pdf",
+        kind=extracted.kind,
         sections=selected,
-        total_sections=len(pages),
-        truncated=truncated,
-        note=f"truncated to {budget} characters" if truncated else None,
+        total_sections=extracted.total_sections,
+        truncated=truncated or extracted.note is not None,
+        note=note,
     )
 
 
-def _is_pdf(path: Path) -> bool:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(5) == b"%PDF-"
-    except OSError:
-        return False
+def _read_xlsx(
+    target: Path,
+    extracted: ExtractedDocument,
+    *,
+    sheet: str | None,
+    rows: str | None,
+    budget: int,
+) -> Document:
+    if sheet is None:
+        listing = [
+            DocumentSection(index=section.index, label=section.label, text="")
+            for section in extracted.sections
+        ]
+        return Document(
+            path=str(target),
+            kind="xlsx",
+            sections=listing,
+            total_sections=len(listing),
+            truncated=extracted.note is not None,
+            note=extracted.note,
+        )
 
+    match = next((section for section in extracted.sections if section.name == sheet), None)
+    if match is None:
+        available = ", ".join(section.name or section.label for section in extracted.sections)
+        raise ToolError(f"Sheet not found: {sheet!r}. Available sheets: {available}")
 
-def _pages(path: Path, cache: ExtractionCache | None) -> list[ExtractedPage]:
-    if cache is not None:
-        cached = cache.get(path)
-        if cached is not None:
-            return cached
+    lines = match.text.splitlines()
+    if not lines:
+        return Document(
+            path=str(target),
+            kind="xlsx",
+            sections=[DocumentSection(index=match.index, label=match.label, text="")],
+            total_sections=len(extracted.sections),
+            truncated=extracted.note is not None,
+            note=extracted.note or "sheet is empty",
+        )
+
+    spec = rows or f"1-{min(DEFAULT_XLSX_ROWS, len(lines))}"
     try:
-        pages = extract_pdf(path)
+        wanted = parse_section_spec(spec, len(lines), what="rows", max_items=XLSX_MAX_ROWS)
     except DocumentError as exc:
         raise ToolError(str(exc)) from None
-    if cache is not None:
-        cache.put(path, pages)
-    return pages
+
+    text = "\n".join(lines[number - 1] for number in wanted)
+    truncated = len(text) > budget
+    if truncated:
+        text = text[:budget]
+    label = f"{match.label}, rows {wanted[0]}-{wanted[-1]}"
+
+    note = extracted.note
+    if truncated and note is None:
+        note = f"truncated to {budget} characters"
+
+    return Document(
+        path=str(target),
+        kind="xlsx",
+        sections=[DocumentSection(index=match.index, label=label, text=text)],
+        total_sections=len(extracted.sections),
+        truncated=truncated or extracted.note is not None,
+        note=note,
+    )

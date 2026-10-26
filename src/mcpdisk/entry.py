@@ -14,8 +14,8 @@ from .sniff import (
     FileKind,
     SubKind,
     content_kind,
+    document_kind,
     kind_from_mode,
-    pdf_kind,
     subkind_for,
 )
 
@@ -55,10 +55,10 @@ def describe(path: Path, *, with_content: bool = False) -> Entry:
     subkind: SubKind | None = subkind_for(path) if kind == "file" else None
 
     if with_content and kind == "file":
-        pdf = pdf_kind(path)
-        if pdf is not None:
+        document = document_kind(path)
+        if document is not None:
             content = "binary"
-            subkind = pdf
+            subkind = document
             readable = False
         else:
             try:

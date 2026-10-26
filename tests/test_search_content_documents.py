@@ -12,8 +12,6 @@ from mcpdisk.tools.search_content import search_content
 
 from .conftest import Tree
 
-search_content_module = importlib.import_module("mcpdisk.tools.search_content")
-
 FIXTURE = Path(__file__).parent / "fixtures" / "mini.pdf"
 
 
@@ -70,13 +68,14 @@ async def test_scanned_pdf_is_skipped(tree: Tree) -> None:
 async def test_document_extraction_is_cached(tree: Tree, monkeypatch) -> None:
     copy_fixture(tree)
     calls: list[Path] = []
-    real = search_content_module.extract_pdf
+    extract_module = importlib.import_module("mcpdisk.extract")
+    real = extract_module.extract_pdf
 
     def counting(path: Path):
         calls.append(path)
         return real(path)
 
-    monkeypatch.setattr(search_content_module, "extract_pdf", counting)
+    monkeypatch.setattr(extract_module, "extract_pdf", counting)
     cache = ExtractionCache(max_entries=4)
 
     await search_content(tree.roots, pattern="NEEDLE", include_documents=True, cache=cache)

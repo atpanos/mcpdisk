@@ -1,17 +1,19 @@
 """Cheap file type detection.
 
-Only extension- and byte-based hints; no format parsers here. Document
-formats (PDF, OOXML, ...) are added in later steps.
+Only magic bytes and container structure; no format parsers here. The
+document kinds are used to route files to the right extractor.
 """
 
 from __future__ import annotations
 
 import stat
+import zipfile
 from pathlib import Path
 from typing import Literal
 
 FileKind = Literal["file", "dir", "symlink", "other"]
 ContentKind = Literal["text", "binary", "empty"]
+DocumentKind = Literal["pdf", "pdf-locked", "docx", "pptx", "xlsx", "ole", "zip"]
 SubKind = Literal[
     "code",
     "markdown",
@@ -25,9 +27,16 @@ SubKind = Literal[
     "text",
     "pdf",
     "pdf-locked",
+    "docx",
+    "pptx",
+    "xlsx",
+    "ole",
+    "zip",
 ]
 
 TEXT_SAMPLE_BYTES = 8192
+PDF_ENCRYPT_MARKER = b"/Encrypt"
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 _CODE_EXTENSIONS = frozenset(
     {
@@ -115,6 +124,15 @@ _SUBKIND_BY_EXTENSION: dict[str, SubKind] = {
     ".html": "html",
     ".htm": "html",
     ".log": "log",
+    ".pdf": "pdf",
+    ".docx": "docx",
+    ".pptx": "pptx",
+    ".xlsx": "xlsx",
+    ".xlsm": "xlsx",
+    ".doc": "ole",
+    ".xls": "ole",
+    ".ppt": "ole",
+    ".zip": "zip",
 }
 
 
@@ -141,7 +159,7 @@ def content_kind(path: Path) -> ContentKind:
 
 
 def subkind_for(path: Path) -> SubKind:
-    """Extension-based hint for text files."""
+    """Extension-based hint, used when the file is not opened."""
     if path.name.lower() in _CODE_NAMES:
         return "code"
     suffix = path.suffix.lower()
@@ -150,25 +168,40 @@ def subkind_for(path: Path) -> SubKind:
     return _SUBKIND_BY_EXTENSION.get(suffix, "text")
 
 
-_PDF_ENCRYPT_MARKER = b"/Encrypt"
-
-
-def pdf_kind(path: Path) -> Literal["pdf", "pdf-locked"] | None:
-    """Cheap magic check: is this a PDF, and does it look encrypted?
-
-    The encryption dictionary usually sits in the trailer, so both the head
-    and the tail are inspected. Extraction still verifies encryption properly.
-    """
+def document_kind(path: Path) -> DocumentKind | None:
+    """Detect documents by magic bytes and OOXML container members."""
     try:
-        stat_result = path.stat()
+        size = path.stat().st_size
         with path.open("rb") as handle:
             head = handle.read(TEXT_SAMPLE_BYTES)
-            if not head.startswith(b"%PDF-"):
+            if not head:
                 return None
-            if _PDF_ENCRYPT_MARKER in head:
-                return "pdf-locked"
-            handle.seek(max(0, stat_result.st_size - 4096))
-            tail = handle.read(4096)
+            if head.startswith(b"%PDF-"):
+                if PDF_ENCRYPT_MARKER in head:
+                    return "pdf-locked"
+                handle.seek(max(0, size - 4096))
+                tail = handle.read(4096)
+                return "pdf-locked" if PDF_ENCRYPT_MARKER in tail else "pdf"
+            if head.startswith(OLE_MAGIC):
+                return "ole"
+            if not head.startswith(b"PK\x03\x04"):
+                return None
     except OSError:
         return None
-    return "pdf-locked" if _PDF_ENCRYPT_MARKER in tail else "pdf"
+
+    return _ooxml_kind(path)
+
+
+def _ooxml_kind(path: Path) -> DocumentKind:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+    except (zipfile.BadZipFile, OSError):
+        return "zip"
+    if "word/document.xml" in names:
+        return "docx"
+    if "ppt/presentation.xml" in names:
+        return "pptx"
+    if "xl/workbook.xml" in names:
+        return "xlsx"
+    return "zip"
