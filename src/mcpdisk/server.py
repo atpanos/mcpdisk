@@ -200,22 +200,29 @@ def build_server(settings: Settings) -> MCPServer:
         sheet: str | None = None,
         rows: str | None = None,
         include_notes: bool = False,
+        include_outputs: bool = False,
+        entry: str | None = None,
+        table: str | None = None,
         max_chars: int = DEFAULT_MAX_CHARS,
     ) -> Document:
         """Read a document section by section.
 
         PDFs are read page by page ("S. 1"), DOCX in blocks of 40 paragraphs
-        and tables, PPTX per slide, and XLSX per sheet. Scanned PDFs without a
-        text layer are reported instead of returning garbage; OCR is not
-        supported. Use sections (or sheet/rows for spreadsheets) to page
-        through large documents.
+        and tables, PPTX per slide, XLSX per sheet, notebooks per cell, mail per
+        body part, subtitles in blocks of 100 cues, HTML in line chunks, SQLite
+        per table, and archives per entry. Scanned PDFs without a text layer
+        are reported instead of returning garbage; OCR is not supported.
 
         Args:
             path: Document file, absolute or relative to the first root.
-            sections: Section range like "3", "2-5" or "5-"; pages, slides or blocks.
+            sections: Range like "3", "2-5" or "5-" for pages, slides, blocks,
+                cells, mail parts, subtitle blocks or HTML chunks.
             sheet: Sheet name for XLSX; omit to list sheets without content.
             rows: Row range for XLSX like "1-100" (max 500 rows per sheet).
             include_notes: Include speaker notes for PPTX.
+            include_outputs: Include cell outputs for IPYNB.
+            entry: Archive entry name for ZIP/TAR; omit to list entries.
+            table: Table name for SQLite; omit to show the schema.
             max_chars: Character budget for this call (max 100000).
         """
         return run_read_document(
@@ -225,6 +232,9 @@ def build_server(settings: Settings) -> MCPServer:
             sheet=sheet,
             rows=rows,
             include_notes=include_notes,
+            include_outputs=include_outputs,
+            entry=entry,
+            table=table,
             max_chars=min(max_chars, settings.max_doc_chars),
             cache=extraction_cache,
         )

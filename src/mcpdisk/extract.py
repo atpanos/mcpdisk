@@ -25,7 +25,22 @@ DOCX_BLOCKS_PER_SECTION = 40
 XLSX_MAX_ROWS = 500
 XLSX_MAX_COLS = 40
 
-DocumentKind = Literal["pdf", "docx", "pptx", "xlsx"]
+DocumentKind = Literal[
+    "pdf",
+    "docx",
+    "pptx",
+    "xlsx",
+    "ipynb",
+    "eml",
+    "srt",
+    "vtt",
+    "html",
+    "sqlite",
+    "zip",
+    "tar",
+]
+
+CACHED_KINDS = frozenset({"pdf", "docx", "pptx", "xlsx"})
 
 
 class DocumentError(Exception):
@@ -305,8 +320,21 @@ def extraction_kind(kind: str) -> DocumentKind | None:
     """Map a sniffed kind to an extractor kind, or None when unsupported."""
     if kind == "pdf-locked":
         return "pdf"  # extraction raises the proper encrypted error
-    if kind == "pdf" or kind == "docx" or kind == "pptx" or kind == "xlsx":
-        return kind
+    if kind in (
+        "pdf",
+        "docx",
+        "pptx",
+        "xlsx",
+        "ipynb",
+        "eml",
+        "srt",
+        "vtt",
+        "html",
+        "sqlite",
+        "zip",
+        "tar",
+    ):
+        return kind  # type: ignore[return-value]
     return None
 
 

@@ -13,7 +13,23 @@ from typing import Literal
 
 FileKind = Literal["file", "dir", "symlink", "other"]
 ContentKind = Literal["text", "binary", "empty"]
-DocumentKind = Literal["pdf", "pdf-locked", "docx", "pptx", "xlsx", "ole", "zip"]
+DocumentKind = Literal[
+    "pdf",
+    "pdf-locked",
+    "docx",
+    "pptx",
+    "xlsx",
+    "ole",
+    "zip",
+    "tar",
+    "gzip",
+    "sqlite",
+    "ipynb",
+    "eml",
+    "srt",
+    "vtt",
+    "html",
+]
 SubKind = Literal[
     "code",
     "markdown",
@@ -32,7 +48,16 @@ SubKind = Literal[
     "xlsx",
     "ole",
     "zip",
+    "tar",
+    "gzip",
+    "sqlite",
+    "ipynb",
+    "eml",
+    "srt",
+    "vtt",
 ]
+
+TEXT_DOCUMENT_KINDS = frozenset({"ipynb", "eml", "srt", "vtt", "html"})
 
 TEXT_SAMPLE_BYTES = 8192
 PDF_ENCRYPT_MARKER = b"/Encrypt"
@@ -110,7 +135,7 @@ _SUBKIND_BY_EXTENSION: dict[str, SubKind] = {
     ".json": "json",
     ".jsonl": "json",
     ".jsonc": "json",
-    ".ipynb": "json",
+    ".ipynb": "ipynb",
     ".csv": "csv",
     ".tsv": "csv",
     ".yaml": "yaml",
@@ -133,6 +158,15 @@ _SUBKIND_BY_EXTENSION: dict[str, SubKind] = {
     ".xls": "ole",
     ".ppt": "ole",
     ".zip": "zip",
+    ".tar": "tar",
+    ".tgz": "tar",
+    ".gz": "gzip",
+    ".sqlite": "sqlite",
+    ".sqlite3": "sqlite",
+    ".db": "sqlite",
+    ".eml": "eml",
+    ".srt": "srt",
+    ".vtt": "vtt",
 }
 
 
@@ -169,7 +203,7 @@ def subkind_for(path: Path) -> SubKind:
 
 
 def document_kind(path: Path) -> DocumentKind | None:
-    """Detect documents by magic bytes and OOXML container members."""
+    """Detect documents by magic bytes, container structure or extension."""
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -184,12 +218,46 @@ def document_kind(path: Path) -> DocumentKind | None:
                 return "pdf-locked" if PDF_ENCRYPT_MARKER in tail else "pdf"
             if head.startswith(OLE_MAGIC):
                 return "ole"
-            if not head.startswith(b"PK\x03\x04"):
-                return None
+            if head.startswith(b"SQLite format 3\x00"):
+                return "sqlite"
+            if head.startswith(b"PK\x03\x04"):
+                return _ooxml_kind(path)
+            if head.startswith(b"\x1f\x8b"):
+                return "tar" if _is_tar(path) else "gzip"
+            if len(head) > 262 and head[257:262] == b"ustar":
+                return "tar"
     except OSError:
         return None
 
-    return _ooxml_kind(path)
+    if b"\x00" in head:
+        return None
+
+    suffix = path.suffix.lower()
+    if suffix == ".ipynb":
+        return "ipynb"
+    if suffix == ".eml":
+        return "eml"
+    if suffix == ".srt":
+        return "srt"
+    if suffix == ".vtt":
+        return "vtt"
+    if suffix in (".html", ".htm"):
+        return "html"
+    if suffix in (".sqlite", ".sqlite3", ".db"):
+        # No magic: routing to SQLite produces a clear "not a database" error.
+        return "sqlite"
+    return None
+
+
+def _is_tar(path: Path) -> bool:
+    import tarfile
+
+    try:
+        with tarfile.open(path, "r:*") as archive:
+            archive.next()
+        return True
+    except (tarfile.TarError, OSError):
+        return False
 
 
 def _ooxml_kind(path: Path) -> DocumentKind:

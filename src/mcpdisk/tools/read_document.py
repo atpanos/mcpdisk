@@ -1,4 +1,4 @@
-"""Read PDF, DOCX, PPTX and XLSX documents section by section."""
+"""Read documents (PDF, Office, notebooks, mail, HTML, SQLite, archives)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from ..cache import ExtractionCache
 from ..extract import (
+    CACHED_KINDS,
     XLSX_MAX_ROWS,
     DocumentError,
     ExtractedDocument,
@@ -19,6 +20,7 @@ from ..extract import (
     extraction_kind,
     parse_section_spec,
 )
+from ..extract_special import extract_special_document
 from ..roots import PathOutsideRoots, Roots
 from ..sniff import document_kind
 
@@ -39,7 +41,20 @@ class Document(BaseModel):
     """Result of read_document."""
 
     path: str
-    kind: Literal["pdf", "docx", "pptx", "xlsx"]
+    kind: Literal[
+        "pdf",
+        "docx",
+        "pptx",
+        "xlsx",
+        "ipynb",
+        "eml",
+        "srt",
+        "vtt",
+        "html",
+        "sqlite",
+        "zip",
+        "tar",
+    ]
     sections: list[DocumentSection]
     total_sections: int
     truncated: bool
@@ -54,6 +69,9 @@ def read_document(
     sheet: str | None = None,
     rows: str | None = None,
     include_notes: bool = False,
+    include_outputs: bool = False,
+    entry: str | None = None,
+    table: str | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
     cache: ExtractionCache | None = None,
 ) -> Document:
@@ -80,17 +98,26 @@ def read_document(
             f"legacy or encrypted Office file: {target}. "
             "Only OOXML (docx, pptx, xlsx) is supported."
         )
-    if sniffed == "zip":
-        raise ToolError(
-            f"ZIP archive or unrecognised OOXML container: {target}. "
-            "Archive support arrives in a later step."
-        )
+    if sniffed == "gzip":
+        raise ToolError(f"gzip file: {target}. Only tar archives (including .tgz) are supported.")
     kind = extraction_kind(sniffed) if sniffed is not None else None
     if kind is None:
-        raise ToolError(f"Unsupported document type: {target}. Supported: PDF, DOCX, PPTX, XLSX.")
+        raise ToolError(
+            f"Unsupported document type: {target}. Supported: PDF, DOCX, PPTX, "
+            "XLSX, IPYNB, EML, SRT, VTT, HTML, SQLite, ZIP, TAR."
+        )
 
     try:
-        extracted = extract_with_cache(target, kind, cache=cache, include_notes=include_notes)
+        if kind in CACHED_KINDS:
+            extracted = extract_with_cache(target, kind, cache=cache, include_notes=include_notes)
+        else:
+            extracted = extract_special_document(
+                target,
+                kind,
+                include_outputs=include_outputs,
+                entry=entry,
+                table=table,
+            )
     except DocumentError as exc:
         raise ToolError(str(exc)) from None
 
@@ -109,7 +136,82 @@ def read_document(
     if extracted.kind == "xlsx":
         return _read_xlsx(target, extracted, sheet=sheet, rows=rows, budget=budget)
 
+    if extracted.kind in ("sqlite", "zip", "tar"):
+        return _read_single(target, extracted, budget=budget)
+
     return _read_sections(target, extracted, sections=sections, budget=budget)
+
+
+def _read_single(
+    target: Path,
+    extracted: ExtractedDocument,
+    *,
+    budget: int,
+) -> Document:
+    section = extracted.sections[0] if extracted.sections else None
+    if section is None:
+        return Document(
+            path=str(target),
+            kind=extracted.kind,
+            sections=[],
+            total_sections=extracted.total_sections,
+            truncated=extracted.note is not None,
+            note=extracted.note or "no content",
+        )
+
+    text = section.text
+    truncated = len(text) > budget
+    if truncated:
+        text = text[:budget]
+
+    note = extracted.note
+    if truncated and note is None:
+        note = f"truncated to {budget} characters"
+
+    return Document(
+        path=str(target),
+        kind=extracted.kind,
+        sections=[DocumentSection(index=section.index, label=section.label, text=text)],
+        total_sections=extracted.total_sections,
+        truncated=truncated or extracted.note is not None,
+        note=note,
+    )
+
+
+def _read_single(
+    target: Path,
+    extracted: ExtractedDocument,
+    *,
+    budget: int,
+) -> Document:
+    section = extracted.sections[0] if extracted.sections else None
+    if section is None:
+        return Document(
+            path=str(target),
+            kind=extracted.kind,
+            sections=[],
+            total_sections=extracted.total_sections,
+            truncated=extracted.note is not None,
+            note=extracted.note or "no content",
+        )
+
+    text = section.text
+    truncated = len(text) > budget
+    if truncated:
+        text = text[:budget]
+
+    note = extracted.note
+    if truncated and note is None:
+        note = f"truncated to {budget} characters"
+
+    return Document(
+        path=str(target),
+        kind=extracted.kind,
+        sections=[DocumentSection(index=section.index, label=section.label, text=text)],
+        total_sections=extracted.total_sections,
+        truncated=truncated or extracted.note is not None,
+        note=note,
+    )
 
 
 def _read_sections(

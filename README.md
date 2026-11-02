@@ -6,7 +6,8 @@ Read-only filesystem search server for MCP. Python 3.13, `uv`, official
 The project is built step by step; steps 01 (project skeleton, root
 allowlist, directory listing), 02 (file search with ignore rules),
 03 (text reads with line ranges), 04 (content search), 05 (PDF paging and
-document search) and 06 (Office documents) are complete.
+document search), 06 (Office documents) and 07 (notebooks, mail, subtitles,
+HTML, SQLite, archives) are complete.
 
 ## Current tools
 
@@ -15,7 +16,7 @@ document search) and 06 (Office documents) are complete.
 | `list_directory` | list entries below a path, depth-limited |
 | `search_files` | find files/directories by glob, with ignore rules |
 | `read_file` | read text with line ranges and encoding fallback |
-| `read_document` | read PDF, DOCX, PPTX and XLSX section by section |
+| `read_document` | read documents and archives section by section |
 | `search_content` | search text contents by literal or regex, with context |
 | `stat_path` | metadata plus text/binary classification |
 

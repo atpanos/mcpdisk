@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from .sniff import (
+    TEXT_DOCUMENT_KINDS,
     ContentKind,
     FileKind,
     SubKind,
@@ -55,10 +56,17 @@ def describe(path: Path, *, with_content: bool = False) -> Entry:
     subkind: SubKind | None = subkind_for(path) if kind == "file" else None
 
     if with_content and kind == "file":
-        document = document_kind(path)
-        if document is not None:
+        detected = document_kind(path)
+        if detected in TEXT_DOCUMENT_KINDS:
+            try:
+                content = content_kind(path)
+            except OSError:
+                content = None
+            subkind = detected
+            readable = content in ("text", "empty")
+        elif detected is not None:
             content = "binary"
-            subkind = document
+            subkind = detected
             readable = False
         else:
             try:
