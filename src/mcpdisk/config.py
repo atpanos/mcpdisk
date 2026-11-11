@@ -119,6 +119,12 @@ class Settings:
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
         source: Mapping[str, str] = os.environ if env is None else env
         token = source.get("MCP_AUTH_TOKEN", "").strip() or None
+        transport = _parse_transport(source)
+        http_host = source.get("MCP_HTTP_HOST", "").strip() or DEFAULT_HTTP_HOST
+        if transport == "http" and http_host not in LOOPBACK_HOSTS and not token:
+            raise ConfigError(
+                "MCP_AUTH_TOKEN is required when MCP_HTTP_HOST is not a loopback address"
+            )
         return cls(
             root_paths=_parse_roots(source),
             max_results=_env_int(

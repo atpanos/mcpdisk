@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import sys
 
+import uvicorn
+
 from .config import ConfigError, Settings
+from .http_app import build_http_app
 from .server import build_server
 
 
@@ -15,15 +18,19 @@ def main() -> None:
         print(f"mcpdisk: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
 
-    if settings.transport == "http":
-        print(
-            "mcpdisk: MCP_TRANSPORT=http is not implemented yet (step 08). "
-            "Use MCP_TRANSPORT=stdio or unset it.",
-            file=sys.stderr,
-        )
-        raise SystemExit(2)
+    server = build_server(settings)
 
-    build_server(settings).run()
+    if settings.transport == "stdio":
+        server.run()
+        return
+
+    app = build_http_app(server, settings)
+    uvicorn.run(
+        app,
+        host=settings.http_host,
+        port=settings.http_port,
+        log_level="info",
+    )
 
 
 if __name__ == "__main__":
