@@ -24,9 +24,9 @@ HEALTH_PATH = "/healthz"
 def allowed_hosts(settings: Settings) -> list[str]:
     port = settings.http_port
     hosts = [
-        f"127.0.0.1:{port}",
-        f"localhost:{port}",
-        f"[::1]:{port}",
+        "127.0.0.1:*",
+        "localhost:*",
+        "[::1]:*",
         f"{settings.http_host}:{port}",
     ]
     if settings.public_url:
@@ -37,11 +37,10 @@ def allowed_hosts(settings: Settings) -> list[str]:
 
 
 def allowed_origins(settings: Settings) -> list[str]:
-    port = settings.http_port
     origins = [
-        f"http://127.0.0.1:{port}",
-        f"http://localhost:{port}",
-        f"http://[::1]:{port}",
+        "http://127.0.0.1:*",
+        "http://localhost:*",
+        "http://[::1]:*",
     ]
     if settings.public_url:
         parts = urlsplit(settings.public_url)

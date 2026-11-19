@@ -1,0 +1,17 @@
+services:
+  mcpdisk:
+    build: .
+    image: mcpdisk:dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MCP_HTTP_PORT:-8000}:8000"
+    environment:
+      MCP_AUTH_TOKEN: ${MCPDISK_TOKEN:?set MCPDISK_TOKEN in .env}
+      MCPDISK_ROOTS: /data
+    volumes:
+      - "${MCPDISK_HOST_PATH:-/home/panos/prj}:/data:ro"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true

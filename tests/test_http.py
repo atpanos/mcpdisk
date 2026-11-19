@@ -85,8 +85,8 @@ def test_allowed_hosts_include_public_url() -> None:
         public_url="https://mcp.example.com",
     )
     hosts = allowed_hosts(settings)
-    assert "127.0.0.1:9000" in hosts
-    assert "localhost:9000" in hosts
+    assert "127.0.0.1:*" in hosts
+    assert "localhost:*" in hosts
     assert "mcp.example.com" in hosts
 
 
