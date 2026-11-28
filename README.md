@@ -245,3 +245,7 @@ MCPDISK_ROOTS=/home/panos/prj npx @modelcontextprotocol/inspector uv run python 
 | `timeout` stop reason | narrow the path/pattern or raise `MCP_TIMEOUT_S` |
 | `gzip file` | only tar archives (including `.tgz`) are supported |
 | permission denied on `/data` | UID 10001 needs read access to the mounted files |
+
+## License
+
+MIT — see [LICENSE](LICENSE).
