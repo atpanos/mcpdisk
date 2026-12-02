@@ -41,6 +41,27 @@ Smoke test (builds, starts, checks health, auth and the MCP handshake):
 ./scripts/smoke.sh
 ```
 
+## Prebuilt image (GHCR)
+
+Images are published to `ghcr.io/atpanos/mcpdisk` by GitHub Actions. Version
+tags build for `linux/amd64` and `linux/arm64`; the `beta` branch is
+`linux/amd64` only.
+
+```sh
+docker pull ghcr.io/atpanos/mcpdisk:latest   # latest release
+docker pull ghcr.io/atpanos/mcpdisk:0.1.0    # pinned release
+docker pull ghcr.io/atpanos/mcpdisk:beta     # beta, amd64 only
+```
+
+Run the image directly (HTTP transport, read-only data mount):
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 \
+  -e MCP_AUTH_TOKEN=change-me \
+  -v /path/to/files:/data:ro \
+  ghcr.io/atpanos/mcpdisk:latest
+```
+
 ## Quick start (local, stdio)
 
 ```sh
