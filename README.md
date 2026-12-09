@@ -49,7 +49,7 @@ tags build for `linux/amd64` and `linux/arm64`; the `beta` branch is
 
 ```sh
 docker pull ghcr.io/atpanos/mcpdisk:latest   # latest release
-docker pull ghcr.io/atpanos/mcpdisk:0.1.0    # pinned release
+docker pull ghcr.io/atpanos/mcpdisk:0.2.0    # pinned release
 docker pull ghcr.io/atpanos/mcpdisk:beta     # beta, amd64 only
 ```
 
@@ -92,7 +92,7 @@ startup.
 | `MCP_HTTP_PORT` | `8000` | HTTP port |
 | `MCP_AUTH_TOKEN` | – | bearer token; required for non-loopback binds |
 | `MCP_PUBLIC_URL` | – | public URL, added to the Host/Origin allowlist |
-| `MCP_MAX_RESULTS` | `200` | default result limit |
+| `MCP_MAX_RESULTS` | `200` | default and maximum `search_content` match count |
 | `MCP_MAX_FILE_BYTES` | `10485760` | per-file limit for text search |
 | `MCP_MAX_DOC_CHARS` | `20000` | default character budget per document call |
 | `MCP_TIMEOUT_S` | `15` | per-tool timeout |
@@ -179,9 +179,10 @@ patterns are supported.
 ```
 
 Literal by default; set `is_regex` for a regular expression. Binary and
-oversized files are skipped and counted. With `include_documents: true` PDFs
-and Office files are searched too; those matches carry a `page` and a section
-`label`.
+oversized files are skipped and counted. `max_results` defaults to
+`MCP_MAX_RESULTS` (200) and is capped by it. With `include_documents: true`
+PDFs and Office files are searched too; those matches carry a `page` and a
+section `label`.
 
 ### `read_file`
 

@@ -143,7 +143,7 @@ def build_server(settings: Settings) -> MCPServer:
         case_sensitive: bool = False,
         file_glob: str | None = None,
         context_lines: int = 0,
-        max_results: int = 100,
+        max_results: int = settings.max_results,
         max_depth: int = 16,
         include_hidden: bool = False,
         ignore: list[str] | None = None,
@@ -167,7 +167,8 @@ def build_server(settings: Settings) -> MCPServer:
             case_sensitive: Match case exactly; default is insensitive.
             file_glob: Only search files matching this gitignore-style glob.
             context_lines: Lines of context before/after each match (0-5).
-            max_results: Maximum matches to return (max 1000).
+            max_results: Maximum matches to return; defaults to and is capped
+                by the server's MCP_MAX_RESULTS setting.
             max_depth: Levels to descend, 0 = unlimited.
             include_hidden: Include dotfiles.
             ignore: Extra gitignore-style patterns to prune.
@@ -183,7 +184,7 @@ def build_server(settings: Settings) -> MCPServer:
             case_sensitive=case_sensitive,
             file_glob=file_glob,
             context_lines=context_lines,
-            max_results=max_results,
+            max_results=min(max_results, settings.max_results),
             max_depth=max_depth,
             include_hidden=include_hidden,
             ignore=ignore,
