@@ -49,7 +49,7 @@ tags build for `linux/amd64` and `linux/arm64`; the `beta` branch is
 
 ```sh
 docker pull ghcr.io/atpanos/mcpdisk:latest   # latest release
-docker pull ghcr.io/atpanos/mcpdisk:0.1.0    # pinned release
+docker pull ghcr.io/atpanos/mcpdisk:0.2.0    # pinned release
 docker pull ghcr.io/atpanos/mcpdisk:beta     # beta, amd64 only
 ```
 
