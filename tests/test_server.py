@@ -38,6 +38,28 @@ async def test_search_content_over_mcp(tree: Tree) -> None:
     assert matches[0]["line"] == 2
 
 
+async def test_search_content_uses_configured_result_limit(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,), max_results=1))
+    result = await server.call_tool("search_content", {"pattern": "l"})
+    assert result.structured_content is not None
+    assert len(result.structured_content["matches"]) == 1
+    assert result.structured_content["stop_reason"] == "max_results"
+
+
+async def test_search_content_override_cannot_exceed_configured_limit(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,), max_results=1))
+    result = await server.call_tool("search_content", {"pattern": "l", "max_results": 500})
+    assert result.structured_content is not None
+    assert len(result.structured_content["matches"]) == 1
+
+
+async def test_search_content_default_finds_all_matches(tree: Tree) -> None:
+    server = build_server(Settings(root_paths=(tree.root,)))
+    result = await server.call_tool("search_content", {"pattern": "l"})
+    assert result.structured_content is not None
+    assert len(result.structured_content["matches"]) == 2
+
+
 async def test_call_tool_returns_structured_content(tree: Tree) -> None:
     server = build_server(Settings(root_paths=(tree.root,)))
     result = await server.call_tool("list_directory", {"path": ".", "limit": 10})
